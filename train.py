@@ -57,8 +57,13 @@ if __name__ == '__main__':
                                                  persistent_workers=True
                                                  )
 
-    # 指定后端设备CUDA&CPU
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # 指定后端设备CUDA&MPS&CPU
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
 
     # 判断是否加载预训练模型
     load_param = False

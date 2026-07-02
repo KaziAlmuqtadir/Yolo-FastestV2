@@ -23,7 +23,12 @@ if __name__ == '__main__':
     assert os.path.exists(opt.img), "请指定正确的测试图像路径"
 
     #模型加载
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
     model = model.detector.Detector(cfg["classes"], cfg["anchor_num"], True).to(device)
     model.load_state_dict(torch.load(opt.weights, map_location=device))
 
