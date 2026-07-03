@@ -302,7 +302,7 @@ def make_grid(h, w, cfg, device):
 #特征图后处理
 def handel_preds(preds, cfg, device):
     #加载anchor配置
-    anchors = np.array(cfg["anchors"])
+    anchors = np.array(cfg["anchors"], dtype=np.float32)
     anchors = torch.from_numpy(anchors.reshape(len(preds) // 3, cfg["anchor_num"], 2)).to(device)
 
     output_bboxes = []
@@ -325,7 +325,7 @@ def handel_preds(preds, cfg, device):
             c = c.reshape(c.shape[0],c.shape[1], 1, c.shape[2])
             c = c.repeat(1, 1, 3, 1)
 
-            anchor_boxes = torch.zeros(r.shape[0], r.shape[1], r.shape[2], r.shape[3] + c.shape[3] + 1)
+            anchor_boxes = torch.zeros(r.shape[0], r.shape[1], r.shape[2], r.shape[3] + c.shape[3] + 1, device=device)
 
             #计算anchor box的cx, cy
             grid = make_grid(r.shape[0], r.shape[1], cfg, device)

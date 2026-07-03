@@ -5,3 +5,4 @@ torchsummary
 torch
 numpy
 onnx
+PyYAML

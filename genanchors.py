@@ -64,42 +64,89 @@ def write_anchors_to_file(centroids,X,anchor_file, width_in_cfg_file, height_in_
     f.write('%f\n'%(avg_IOU(X,centroids)))
     print()
 
-def kmeans(X,centroids,eps,anchor_file, width_in_cfg_file, height_in_cfg_file):
-    
+def kmeans(X,centroids,eps,anchor_file=None, width_in_cfg_file=None, height_in_cfg_file=None):
+
     N = X.shape[0]
     iterations = 0
     k,dim = centroids.shape
-    prev_assignments = np.ones(N)*(-1)    
+    prev_assignments = np.ones(N)*(-1)
     iter = 0
     old_D = np.zeros((N,k))
 
     while True:
-        D = [] 
-        iter+=1           
+        D = []
+        iter+=1
         for i in range(N):
             d = 1 - IOU(X[i],centroids)
             D.append(d)
         D = np.array(D) # D.shape = (N,k)
-        
+
         print("iter {}: dists = {}".format(iter,np.sum(np.abs(old_D-D))))
-            
-        #assign samples to centroids 
+
+        #assign samples to centroids
         assignments = np.argmin(D,axis=1)
-        
+
         if (assignments == prev_assignments).all() :
             print("Centroids = ",centroids)
-            write_anchors_to_file(centroids,X,anchor_file, width_in_cfg_file, height_in_cfg_file)
-            return
+            if anchor_file is not None:
+                write_anchors_to_file(centroids,X,anchor_file, width_in_cfg_file, height_in_cfg_file)
+            return centroids
 
         #calculate new centroids
         centroid_sums=np.zeros((k,dim),np.float64)
         for i in range(N):
-            centroid_sums[assignments[i]]+=X[i]        
-        for j in range(k):            
+            centroid_sums[assignments[i]]+=X[i]
+        for j in range(k):
             centroids[j] = centroid_sums[j]/(np.sum(assignments==j))
-        
-        prev_assignments = assignments.copy()     
-        old_D = D.copy()  
+
+        prev_assignments = assignments.copy()
+        old_D = D.copy()
+
+
+def load_annotation_dims(train_txt_path):
+    """Read box (w,h) dims (normalized, YOLO-format) for every label referenced by train_txt_path."""
+    with open(train_txt_path) as f:
+        lines = [line.rstrip('\n') for line in f if line.strip()]
+
+    annotation_dims = []
+    for line in lines:
+        label_path = line.replace('JPEGImages', 'labels')
+        label_path = os.path.splitext(label_path)[0] + '.txt'
+        with open(label_path) as f2:
+            for row in f2:
+                row = row.strip()
+                if not row:
+                    continue
+                w, h = row.split(' ')[3:5]
+                annotation_dims.append((float(w), float(h)))
+    return np.array(annotation_dims)
+
+
+def compute_anchors(train_txt_path, num_clusters, input_width, input_height, seed=None):
+    """K-means the training box dims into `num_clusters` anchors, scaled to the input size.
+
+    Returns a flat list [w0,h0, w1,h1, ...] sorted by width, matching coco.data's
+    `anchors=` format (num_clusters == 2 * anchor_num for this repo's 2-scale FPN).
+    """
+    annotation_dims = load_annotation_dims(train_txt_path)
+    if annotation_dims.shape[0] < num_clusters:
+        raise ValueError(
+            f"Need at least {num_clusters} labeled boxes to compute {num_clusters} "
+            f"anchors (2 scales x anchor_num), found {annotation_dims.shape[0]}. "
+            "Add more labeled training images."
+        )
+
+    rng = random.Random(seed)
+    indices = [rng.randrange(annotation_dims.shape[0]) for _ in range(num_clusters)]
+    centroids = annotation_dims[indices].copy()
+
+    centroids = kmeans(annotation_dims, centroids, eps=0.005)
+
+    anchors = centroids.copy()
+    anchors[:, 0] *= input_width
+    anchors[:, 1] *= input_height
+    sorted_indices = np.argsort(anchors[:, 0])
+    return anchors[sorted_indices].reshape(-1).tolist()
 
 def main(argv):
     parser = argparse.ArgumentParser()

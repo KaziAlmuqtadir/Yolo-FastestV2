@@ -56,7 +56,7 @@ def build_target(preds, targets, cfg, device):
     anchor_num, label_num = cfg["anchor_num"], targets.shape[0]
 
     #加载anchor配置
-    anchors = np.array(cfg["anchors"])
+    anchors = np.array(cfg["anchors"], dtype=np.float32)
     anchors = torch.from_numpy(anchors.reshape(len(preds) // 3, anchor_num, 2)).to(device)
     
     gain = torch.ones(7, device = device)
