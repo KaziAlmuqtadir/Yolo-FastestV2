@@ -4,3 +4,11 @@ utils/__pycache__
 weights
 data/voc.data
 data/voc.names
+.DS_Store
+/venv
+yolo-fastestv2.onnx
+/onnx_models
+/__pycache__
+/data/test
+/data/train
+/data/valid
