@@ -71,6 +71,17 @@ def load_datafile(data_path):
                         "%s contains an invalid configuration item: %s"
                         % (data_path, data)
                     )
+
+    if cfg.get("classes") is None and cfg.get("names"):
+        names_path = cfg["names"]
+        if not os.path.isabs(names_path):
+            names_path = os.path.join(os.path.dirname(data_path), names_path)
+        if os.path.exists(names_path):
+            with open(names_path, "r", encoding="utf-8") as names_file:
+                class_names = [line.strip() for line in names_file if line.strip()]
+            if class_names:
+                cfg["classes"] = len(class_names)
+
     return cfg
 
 

@@ -9,20 +9,44 @@ import model.detector
 import utils.utils
 
 if __name__ == "__main__":
+    ROOT = os.path.dirname(os.path.abspath(__file__))
+    DEFAULT_DATA = os.path.join(ROOT, "data", "coco.data")
+    DEFAULT_WEIGHTS = os.path.join(ROOT, "modelzoo", "coco2017-0.241078ap-model.pth")
+    DEFAULT_IMAGE = os.path.join(ROOT, "img", "000139.jpg")
+
+    def resolve_path(path, default_path):
+        if path and os.path.isabs(path):
+            return path
+        if path and os.path.exists(os.path.join(ROOT, path)):
+            return os.path.join(ROOT, path)
+        return default_path
+
     # Specify the training configuration file
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--data", type=str, default="", help="Specify training profile *.data"
+        "--data",
+        type=str,
+        default=DEFAULT_DATA,
+        help="Specify training profile *.data",
     )
     parser.add_argument(
         "--weights",
         type=str,
-        default="",
+        default=DEFAULT_WEIGHTS,
         help="The path of the .pth model to be transformed",
     )
-    parser.add_argument("--img", type=str, default="", help="The path of test image")
+    parser.add_argument(
+        "--img",
+        type=str,
+        default=DEFAULT_IMAGE,
+        help="The path of test image",
+    )
 
     opt = parser.parse_args()
+    opt.data = resolve_path(opt.data, DEFAULT_DATA)
+    opt.weights = resolve_path(opt.weights, DEFAULT_WEIGHTS)
+    opt.img = resolve_path(opt.img, DEFAULT_IMAGE)
+
     cfg = utils.utils.load_datafile(opt.data)
     assert os.path.exists(opt.weights), "Please provide a valid model path"
     assert os.path.exists(opt.img), "Please provide a valid test image path"
