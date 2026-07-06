@@ -5,13 +5,16 @@ import time
 import cv2
 import torch
 
+import constants
 import model.detector
 import utils.utils
 
 if __name__ == "__main__":
     ROOT = os.path.dirname(os.path.abspath(__file__))
     DEFAULT_DATA = os.path.join(ROOT, "data", "coco.data")
-    DEFAULT_WEIGHTS = os.path.join(ROOT, "modelzoo", "coco2017-0.241078ap-model.pth")
+    PRETRAINED_WEIGHTS = os.path.join(
+        ROOT, "modelzoo", "coco2017-0.241078ap-model.pth"
+    )
     DEFAULT_IMAGE = os.path.join(ROOT, "img", "000139.jpg")
 
     def resolve_path(path, default_path):
@@ -20,6 +23,19 @@ if __name__ == "__main__":
         if path and os.path.exists(os.path.join(ROOT, path)):
             return os.path.join(ROOT, path)
         return default_path
+
+    def latest_trained_weights(model_name):
+        """Prefer the checkpoint train.py just produced for this model over the
+        stock pretrained weights, so test.py always exercises the freshly
+        trained model without the caller having to pass --weights."""
+        weights_dir = os.path.join(ROOT, constants.WEIGHTS_DIR)
+        best = os.path.join(weights_dir, "%s-best.pth" % model_name)
+        last = os.path.join(weights_dir, "%s-last.pth" % model_name)
+        if os.path.exists(best):
+            return best
+        if os.path.exists(last):
+            return last
+        return PRETRAINED_WEIGHTS
 
     # Specify the training configuration file
     parser = argparse.ArgumentParser()
@@ -32,8 +48,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--weights",
         type=str,
-        default=DEFAULT_WEIGHTS,
-        help="The path of the .pth model to be transformed",
+        default=None,
+        help="The path of the .pth model to be transformed. Defaults to the "
+        "most recently trained checkpoint (weights/<model_name>-best.pth, "
+        "falling back to -last.pth), or the stock pretrained model if "
+        "neither exists.",
     )
     parser.add_argument(
         "--img",
@@ -44,12 +63,18 @@ if __name__ == "__main__":
 
     opt = parser.parse_args()
     opt.data = resolve_path(opt.data, DEFAULT_DATA)
-    opt.weights = resolve_path(opt.weights, DEFAULT_WEIGHTS)
     opt.img = resolve_path(opt.img, DEFAULT_IMAGE)
 
     cfg = utils.utils.load_datafile(opt.data)
+
+    if opt.weights:
+        opt.weights = resolve_path(opt.weights, PRETRAINED_WEIGHTS)
+    else:
+        opt.weights = latest_trained_weights(cfg["model_name"])
+
     assert os.path.exists(opt.weights), "Please provide a valid model path"
     assert os.path.exists(opt.img), "Please provide a valid test image path"
+    print("Using weights: %s" % opt.weights)
 
     # Load the model
     if torch.cuda.is_available():

@@ -12,3 +12,6 @@ yolo-fastestv2.onnx
 /data/test
 /data/train
 /data/valid
+data/test.txt
+data/train.txt
+data/valid.txt
