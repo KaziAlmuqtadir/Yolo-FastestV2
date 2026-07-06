@@ -1,9 +1,11 @@
 import math
+
+import numpy as np
 import torch
 import torch.nn as nn
-import numpy as np
 
 layer_index = [0, 0, 0, 1, 1, 1]
+
 
 def bbox_iou(box1, box2, x1y1x2y2=True, GIoU=False, DIoU=False, CIoU=False):
     # Returns the IoU of box1 to box2. box1 is 4, box2 is nx4
@@ -20,8 +22,9 @@ def bbox_iou(box1, box2, x1y1x2y2=True, GIoU=False, DIoU=False, CIoU=False):
         b2_y1, b2_y2 = box2[1] - box2[3] / 2, box2[1] + box2[3] / 2
 
     # Intersection area
-    inter = (torch.min(b1_x2, b2_x2) - torch.max(b1_x1, b2_x1)).clamp(0) * \
-            (torch.min(b1_y2, b2_y2) - torch.max(b1_y1, b2_y1)).clamp(0)
+    inter = (torch.min(b1_x2, b2_x2) - torch.max(b1_x1, b2_x1)).clamp(0) * (
+        torch.min(b1_y2, b2_y2) - torch.max(b1_y1, b2_y1)
+    ).clamp(0)
 
     # Union Area
     w1, h1 = b1_x2 - b1_x1, b1_y2 - b1_y1
@@ -30,76 +33,102 @@ def bbox_iou(box1, box2, x1y1x2y2=True, GIoU=False, DIoU=False, CIoU=False):
 
     iou = inter / union  # iou
     if GIoU or DIoU or CIoU:
-        cw = torch.max(b1_x2, b2_x2) - torch.min(b1_x1, b2_x1)  # convex (smallest enclosing box) width
+        cw = torch.max(b1_x2, b2_x2) - torch.min(
+            b1_x1, b2_x1
+        )  # convex (smallest enclosing box) width
         ch = torch.max(b1_y2, b2_y2) - torch.min(b1_y1, b2_y1)  # convex height
         if GIoU:  # Generalized IoU https://arxiv.org/pdf/1902.09630.pdf
             c_area = cw * ch + 1e-16  # convex area
             return iou - (c_area - union) / c_area  # GIoU
         if DIoU or CIoU:  # Distance or Complete IoU https://arxiv.org/abs/1911.08287v1
             # convex diagonal squared
-            c2 = cw ** 2 + ch ** 2 + 1e-16
+            c2 = cw**2 + ch**2 + 1e-16
             # centerpoint distance squared
-            rho2 = ((b2_x1 + b2_x2) - (b1_x1 + b1_x2)) ** 2 / 4 + ((b2_y1 + b2_y2) - (b1_y1 + b1_y2)) ** 2 / 4
+            rho2 = ((b2_x1 + b2_x2) - (b1_x1 + b1_x2)) ** 2 / 4 + (
+                (b2_y1 + b2_y2) - (b1_y1 + b1_y2)
+            ) ** 2 / 4
             if DIoU:
                 return iou - rho2 / c2  # DIoU
             elif CIoU:  # https://github.com/Zzh-tju/DIoU-SSD-pytorch/blob/master/utils/box/box_utils.py#L47
-                v = (4 / math.pi ** 2) * torch.pow(torch.atan(w2 / h2) - torch.atan(w1 / h1), 2)
+                v = (4 / math.pi**2) * torch.pow(
+                    torch.atan(w2 / h2) - torch.atan(w1 / h1), 2
+                )
                 with torch.no_grad():
                     alpha = v / (1 - iou + v)
                 return iou - (rho2 / c2 + v * alpha)  # CIoU
 
     return iou
 
+
 def build_target(preds, targets, cfg, device):
     tcls, tbox, indices, anch = [], [], [], []
-    #anchor box数量, 当前batch的标签数量
+    # Number of anchor boxes and current batch label count
     anchor_num, label_num = cfg["anchor_num"], targets.shape[0]
 
-    #加载anchor配置
+    # Load anchor configuration
     anchors = np.array(cfg["anchors"], dtype=np.float32)
-    anchors = torch.from_numpy(anchors.reshape(len(preds) // 3, anchor_num, 2)).to(device)
-    
-    gain = torch.ones(7, device = device)
+    anchors = torch.from_numpy(anchors.reshape(len(preds) // 3, anchor_num, 2)).to(
+        device
+    )
 
-    at = torch.arange(anchor_num, device = device).float().view(anchor_num, 1).repeat(1, label_num)
+    gain = torch.ones(7, device=device)
+
+    at = (
+        torch.arange(anchor_num, device=device)
+        .float()
+        .view(anchor_num, 1)
+        .repeat(1, label_num)
+    )
     targets = torch.cat((targets.repeat(anchor_num, 1, 1), at[:, :, None]), 2)
 
     g = 0.5  # bias
-    off = torch.tensor([[0, 0],
-                        [1, 0], [0, 1], [-1, 0], [0, -1],  # j,k,l,m
-                        # [1, 1], [1, -1], [-1, 1], [-1, -1],  # jk,jm,lk,lm
-                        ], device = device).float() * g  # offsets
+    off = (
+        torch.tensor(
+            [
+                [0, 0],
+                [1, 0],
+                [0, 1],
+                [-1, 0],
+                [0, -1],  # j,k,l,m
+                # [1, 1], [1, -1], [-1, 1], [-1, -1],  # jk,jm,lk,lm
+            ],
+            device=device,
+        ).float()
+        * g
+    )  # offsets
 
     for i, pred in enumerate(preds):
         if i % 3 == 0:
-            #输出特征图的维度
+            # Get the output feature map dimensions
             _, _, h, w = pred.shape
 
-            assert cfg["width"]/w == cfg["height"]/h, "特征图宽高下采样不一致"
-            
-            #计算下采样倍数
-            stride = cfg["width"]/w
+            assert cfg["width"] / w == cfg["height"] / h, (
+                "The feature map width and height have inconsistent downsampling"
+            )
 
-            #该尺度特征图对应的anchor配置
-            anchors_cfg = anchors[layer_index[i]]/stride
+            # Compute the downsampling factor
+            stride = cfg["width"] / w
 
-            #将label坐标映射到特征图上
+            # Anchor configuration for this feature map scale
+            anchors_cfg = anchors[layer_index[i]] / stride
+
+            # Map label coordinates to the feature map
             gain[2:6] = torch.tensor(pred.shape)[[3, 2, 3, 2]]
 
-            gt = targets * gain 
+            gt = targets * gain
 
             if label_num:
-                #anchor iou匹配
+                # Anchor IoU matching
                 r = gt[:, :, 4:6] / anchors_cfg[:, None]
-                j = torch.max(r, 1. / r).max(2)[0] < 2
+                j = torch.max(r, 1.0 / r).max(2)[0] < 2
 
                 t = gt[j]
-                #扩充维度并复制数据
+                # Expand dimensions and duplicate data
                 # Offsets
                 gxy = t[:, 2:4]  # grid xy
                 gxi = gain[[2, 3]] - gxy  # inverse
-                j, k = ((gxy % 1. < g) & (gxy > 1.)).T
-                l, m = ((gxi % 1. < g) & (gxi > 1.)).T
+                j, k = ((gxy % 1.0 < g) & (gxy > 1.0)).T
+                l, m = ((gxi % 1.0 < g) & (gxi > 1.0)).T
                 j = torch.stack((torch.ones_like(j), j, k, l, m))
                 t = t.repeat((5, 1, 1))[j]
                 offsets = (torch.zeros_like(gxy)[None] + off[:, None])[j]
@@ -116,17 +145,23 @@ def build_target(preds, targets, cfg, device):
 
             # Append
             a = t[:, 6].long()  # anchor indices
-            indices.append((b, a, gj.clamp_(0, int(gain[3]) - 1), gi.clamp_(0, int(gain[2]) - 1)))  # image, anchor, grid indices
+            indices.append(
+                (b, a, gj.clamp_(0, int(gain[3]) - 1), gi.clamp_(0, int(gain[2]) - 1))
+            )  # image, anchor, grid indices
             tbox.append(torch.cat((gxy - gij, gwh), 1))  # box
             anch.append(anchors_cfg[a])  # anchors
             tcls.append(c)  # class
 
     return tcls, tbox, indices, anch
 
-def smooth_BCE(eps=0.1):  # https://github.com/ultralytics/yolov3/issues/238#issuecomment-598028441
+
+def smooth_BCE(
+    eps=0.1,
+):  # https://github.com/ultralytics/yolov3/issues/238#issuecomment-598028441
     # return positive, negative label smoothing BCE targets
     return 1.0 - 0.5 * eps, 0.5 * eps
-    
+
+
 def compute_loss(preds, targets, cfg, device):
     balance = [1.0, 0.4]
 
@@ -134,43 +169,49 @@ def compute_loss(preds, targets, cfg, device):
     lbox = torch.zeros(1, device=device)
     lobj = torch.zeros(1, device=device)
 
-    #定义obj和cls的损失函数
-    BCEcls = nn.CrossEntropyLoss() 
+    # Define the object and classification loss functions
+    BCEcls = nn.CrossEntropyLoss()
     BCEobj = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(1.0, device=device))
 
     cp, cn = smooth_BCE(eps=0.0)
-    
-    #构建gt
+
+    # Build ground truth targets
     tcls, tbox, indices, anchors = build_target(preds, targets, cfg, device)
 
     for i, pred in enumerate(preds):
-        #计算reg分支loss
+        # Compute the regression branch loss
         if i % 3 == 0:
-            pred = pred.reshape(pred.shape[0], cfg["anchor_num"], -1, pred.shape[2], pred.shape[3])
+            pred = pred.reshape(
+                pred.shape[0], cfg["anchor_num"], -1, pred.shape[2], pred.shape[3]
+            )
             pred = pred.permute(0, 1, 3, 4, 2)
-            
-            #判断当前batch数据是否有gt
+
+            # Check whether the current batch contains ground truth data
             if len(indices):
                 b, a, gj, gi = indices[layer_index[i]]
                 nb = b.shape[0]
 
                 if nb:
                     ps = pred[b, a, gj, gi]
-                    
-                    pxy = ps[:, :2].sigmoid() * 2. - 0.5
+
+                    pxy = ps[:, :2].sigmoid() * 2.0 - 0.5
                     pwh = (ps[:, 2:4].sigmoid() * 2) ** 2 * anchors[layer_index[i]]
                     pbox = torch.cat((pxy, pwh), 1)  # predicted box
-                    ciou = bbox_iou(pbox.t(), tbox[layer_index[i]], x1y1x2y2=False, CIoU=True)  # ciou(prediction, target)
-                    lbox +=  (1.0 - ciou).mean()
+                    ciou = bbox_iou(
+                        pbox.t(), tbox[layer_index[i]], x1y1x2y2=False, CIoU=True
+                    )  # ciou(prediction, target)
+                    lbox += (1.0 - ciou).mean()
 
-        #计算obj分支loss
+        # Compute the object branch loss
         elif i % 3 == 1:
-            pred = pred.reshape(pred.shape[0], cfg["anchor_num"], -1, pred.shape[2], pred.shape[3])
+            pred = pred.reshape(
+                pred.shape[0], cfg["anchor_num"], -1, pred.shape[2], pred.shape[3]
+            )
             pred = pred.permute(0, 1, 3, 4, 2)
 
             tobj = torch.zeros_like(pred[..., 0])  # target obj
 
-            #判断当前batch数据是否有gt
+            # Check whether the current batch contains ground truth data
             if len(indices):
                 b, a, gj, gi = indices[layer_index[i]]
                 nb = b.shape[0]
@@ -178,10 +219,10 @@ def compute_loss(preds, targets, cfg, device):
                 if nb:
                     ps = pred[b, a, gj, gi]
                     tobj[b, a, gj, gi] = 1.0
-                    
-            lobj += BCEobj(pred[..., 0], tobj)  *  balance[layer_index[i]] # obj loss
 
-        #计算cls分支loss
+            lobj += BCEobj(pred[..., 0], tobj) * balance[layer_index[i]]  # obj loss
+
+        # Compute the classification branch loss
         elif i % 3 == 2:
             pred = pred.reshape(pred.shape[0], 1, -1, pred.shape[2], pred.shape[3])
             pred = pred.permute(0, 1, 3, 4, 2)
@@ -194,9 +235,11 @@ def compute_loss(preds, targets, cfg, device):
                     ps = pred[b, 0, gj, gi]
 
                     if ps.size(1) > 1:
-                        #t = torch.full_like(ps[:, :], cn)  # targets
-                        #t[range(nb), tcls[layer_index[i]]] = cp
-                        lcls += BCEcls(ps[:, :], tcls[layer_index[i]]) / cfg["classes"]  # BCE
+                        # t = torch.full_like(ps[:, :], cn)  # targets
+                        # t[range(nb), tcls[layer_index[i]]] = cp
+                        lcls += (
+                            BCEcls(ps[:, :], tcls[layer_index[i]]) / cfg["classes"]
+                        )  # BCE
         else:
             print("error")
             raise

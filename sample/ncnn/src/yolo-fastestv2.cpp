@@ -2,31 +2,31 @@
 #include <algorithm>
 #include "yolo-fastestv2.h"
 
-//模型的参数配置
+// Model parameter configuration
 yoloFastestv2::yoloFastestv2()
 {   
     printf("Creat yoloFastestv2 Detector...\n");
-    //输出节点数
+    // Number of output nodes
     numOutput = 2;
-    //推理线程数
+    // Number of inference threads
     numThreads = 4;
-    //anchor num
+    // anchor num
     numAnchor = 3;
-    //类别数目
+    // Number of categories
     numCategory = 80;
-    //NMS阈值
+    // NMS threshold
     nmsThresh = 0.25;
 
-    //模型输入尺寸大小
+    // Model input size
     inputWidth = 352;
     inputHeight = 352;
 
-    //模型输入输出节点名称
+    // Model input/output node names
     inputName = "input.1";
     outputName1 = "794"; //22x22
     outputName2 = "796"; //11x11
 
-    //打印初始化相关信息
+    // Print initialization details
     printf("numThreads:%d\n", numThreads);
     printf("inputWidth:%d inputHeight:%d\n", inputWidth, inputHeight);
 
@@ -42,7 +42,7 @@ yoloFastestv2::~yoloFastestv2()
     printf("Destroy yoloFastestv2 Detector...\n");
 }
 
-//ncnn 模型加载
+// Load the NCNN model
 int yoloFastestv2::loadModel(const char* paramPath, const char* binPath)
 {
     printf("Ncnn mode init:\n%s\n%s\n", paramPath, binPath);
@@ -74,7 +74,7 @@ bool scoreSort(TargetBox a, TargetBox b)
     return (a.score > b.score); 
 }
 
-//NMS处理
+// NMS processing
 int yoloFastestv2::nmsHandle(std::vector<TargetBox> &tmpBoxes, 
                              std::vector<TargetBox> &dstBoxes)
 {
@@ -85,9 +85,9 @@ int yoloFastestv2::nmsHandle(std::vector<TargetBox> &tmpBoxes,
     for (int i = 0; i < tmpBoxes.size(); i++) {
         int keep = 1;
         for (int j = 0; j < picked.size(); j++) {
-            //交集
+            // Intersection
             float inter_area = intersection_area(tmpBoxes[i], tmpBoxes[picked[j]]);
-            //并集
+            // Union
             float union_area = tmpBoxes[i].area() + tmpBoxes[picked[j]].area() - inter_area;
             float IoU = inter_area / union_area;
 
@@ -109,7 +109,7 @@ int yoloFastestv2::nmsHandle(std::vector<TargetBox> &tmpBoxes,
     return 0;
 }
 
-//检测类别分数处理
+// Process detection category scores
 int yoloFastestv2::getCategory(const float *values, int index, int &category, float &score)
 {
     float tmp = 0;
@@ -130,7 +130,7 @@ int yoloFastestv2::getCategory(const float *values, int index, int &category, fl
     return 0;
 }
 
-//特征图后处理
+// Post-process feature maps
 int yoloFastestv2::predHandle(const ncnn::Mat *out, std::vector<TargetBox> &dstBoxes, 
                               const float scaleW, const float scaleH, const float thresh)
 {    //do result
@@ -211,7 +211,7 @@ int yoloFastestv2::detection(const cv::Mat srcImg, std::vector<TargetBox> &dstBo
     ex.extract(outputName2, out[1]); //11x11
 
     std::vector<TargetBox> tmpBoxes;
-    //特征图后处理
+    // Post-process the feature maps
     predHandle(out, tmpBoxes, scaleW, scaleH, thresh);
 
     //NMS
