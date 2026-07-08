@@ -245,7 +245,8 @@ if __name__ == "__main__":
     net.load_state_dict(torch.load(final_ckpt, map_location=device))
     net.eval()
     tuned_conf, tuned_iou, val_metrics = auto_config.tune_thresholds(
-        val_dataloader, cfg, net, device, auto_yes=opt.yes
+        val_dataloader, cfg, net, device, auto_yes=opt.yes,
+        initial_conf=constants.CONF_THRESHOLD, initial_iou=constants.IOU_THRESHOLD,
     )
     conf_threshold = tuned_conf if tuned_conf is not None else constants.CONF_THRESHOLD
     iou_threshold = tuned_iou if tuned_iou is not None else constants.IOU_THRESHOLD

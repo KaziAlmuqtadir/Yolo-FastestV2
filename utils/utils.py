@@ -34,7 +34,8 @@ def load_datafile(data_path):
     assert os.path.exists(data_path), "Please provide a valid .data file path"
 
     # Specify the types for configuration entries
-    list_type_key = ["anchors", "steps"]
+    float_list_type_key = ["anchors"]
+    int_list_type_key = ["steps"]
     str_type_key = ["model_name", "val", "train", "names", "pre_weights"]
     int_type_key = [
         "epochs",
@@ -62,8 +63,10 @@ def load_datafile(data_path):
                         cfg[data[0]] = data[1]
                     elif data[0] in float_type_key:
                         cfg[data[0]] = float(data[1])
-                    elif data[0] in list_type_key:
+                    elif data[0] in float_list_type_key:
                         cfg[data[0]] = [float(x) for x in data[1].split(",")]
+                    elif data[0] in int_list_type_key:
+                        cfg[data[0]] = [int(float(x)) for x in data[1].split(",")]
                     else:
                         print(
                             "The configuration file contains an invalid configuration item"

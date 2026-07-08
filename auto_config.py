@@ -255,17 +255,44 @@ def run_wizard(constants, auto_yes=False):
     }
 
 
+def _centered_grid(center, step, radius, lo=0.05, hi=0.95):
+    """Build a small grid of candidate values around `center` instead of a fixed
+    arbitrary range, so a sweep that already has a good starting point (e.g. a
+    previously tuned constants.py value) explores nearby refinements rather than
+    re-scanning from scratch."""
+    offsets = range(-radius, radius + 1)
+    values = (round(center + step * k, 2) for k in offsets)
+    return sorted({min(hi, max(lo, v)) for v in values})
+
+
 def tune_thresholds(
     val_dataloader,
     cfg,
     net,
     device,
     auto_yes=False,
-    conf_grid=(0.1, 0.2, 0.3, 0.4, 0.5),
-    iou_grid=(0.35, 0.45, 0.55),
+    initial_conf=0.3,
+    initial_iou=0.45,
+    conf_grid=None,
+    iou_grid=None,
 ):
-    """Sweep CONF/IOU thresholds against the validation set and recommend the best by F1 (AP tiebreak)."""
-    print("\n[auto_config] Sweeping CONF_THRESHOLD / IOU_THRESHOLD on the validation set...")
+    """Sweep CONF/IOU thresholds against the validation set and recommend the best by F1 (AP tiebreak).
+
+    By default the grid is centered on `initial_conf`/`initial_iou` (pass in
+    constants.CONF_THRESHOLD/IOU_THRESHOLD -- i.e. whatever's already in
+    constants.py) rather than a fixed range, so a threshold that's already
+    close to optimal converges faster instead of always re-scanning from 0.1.
+    Pass explicit conf_grid/iou_grid to override the search entirely.
+    """
+    if conf_grid is None:
+        conf_grid = _centered_grid(initial_conf, step=0.1, radius=2)
+    if iou_grid is None:
+        iou_grid = _centered_grid(initial_iou, step=0.1, radius=1)
+
+    print(
+        f"\n[auto_config] Sweeping CONF_THRESHOLD / IOU_THRESHOLD on the validation set "
+        f"(centered on conf={initial_conf}, iou={initial_iou})..."
+    )
     best = None
     for c in conf_grid:
         for i in iou_grid:

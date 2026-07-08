@@ -15,3 +15,4 @@ yolo-fastestv2.onnx
 data/test.txt
 data/train.txt
 data/valid.txt
+/api/__pycache__

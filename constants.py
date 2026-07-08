@@ -38,17 +38,17 @@ INPUT_HEIGHT = 512
 
 # ---- Training hyperparameters ----
 MODEL_NAME = "yolo_fastestv2"
-EPOCHS = 10  # always a direct manual entry (no recommendation, no countdown); this is just next run's suggested default
-STEPS = [6, 8]  # last confirmed value; wizard re-recommends each run
+EPOCHS = 300  # always a direct manual entry (no recommendation, no countdown); this is just next run's suggested default
+STEPS = [180, 255]  # last confirmed value; wizard re-recommends each run
 BATCH_SIZE = 16  # last confirmed value; wizard re-recommends each run
 SUBDIVISIONS = 1  # last confirmed value; wizard re-recommends each run
 LEARNING_RATE = 0.002  # last confirmed value; wizard re-recommends each run
 PRE_WEIGHTS = None  # path to a .pth to fine-tune from, or None to train from scratch
-EVAL_INTERVAL = 1  # last confirmed value; wizard re-recommends each run
+EVAL_INTERVAL = 30  # last confirmed value; wizard re-recommends each run
 
 # ---- Weights / export outputs (relative to this file) ----
 WEIGHTS_DIR = "weights"
 ONNX_OUTPUT_PATH = "../custom_model/yolo-fastestv2.onnx"
 XANYLABELING_CONFIG_PATH = "../custom_model/yolo_fastestv2.yaml"
-CONF_THRESHOLD = 0.5  # tuned after training via a validation-set sweep; fallback if the sweep finds no detections
+CONF_THRESHOLD = 0.4  # tuned after training via a validation-set sweep; fallback if the sweep finds no detections
 IOU_THRESHOLD = 0.35  # same as above
