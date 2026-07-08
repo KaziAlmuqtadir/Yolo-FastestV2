@@ -1,6 +1,7 @@
 import argparse
 import math
 import os
+import time
 
 import torch
 from torch import optim
@@ -51,6 +52,7 @@ if __name__ == "__main__":
         overrides = auto_config.run_wizard(constants, auto_yes=opt.yes)
         for key, value in overrides.items():
             setattr(constants, key, value)
+        auto_config.sync_constants_file(constants.__file__, overrides)
         result = prepare_data.prepare(constants)
         cfg = utils.utils.load_datafile(result.coco_data_path)
         class_names = result.classes
@@ -118,10 +120,10 @@ if __name__ == "__main__":
     net = model.detector.Detector(cfg["classes"], cfg["anchor_num"], load_param).to(
         device
     )
+    num_params = sum(p.numel() for p in net.parameters())
     if device.type in ("cpu", "cuda"):
         summary(net, input_size=(3, cfg["height"], cfg["width"]), device=device.type)
     else:
-        num_params = sum(p.numel() for p in net.parameters())
         print(
             f"Model parameters: {num_params:,} "
             f"(torchsummary doesn't support the '{device.type}' backend, skipping detailed summary)"
@@ -242,11 +244,15 @@ if __name__ == "__main__":
     # last-epoch weights) so the threshold sweep matches what's actually exported.
     net.load_state_dict(torch.load(final_ckpt, map_location=device))
     net.eval()
-    tuned_conf, tuned_iou = auto_config.tune_thresholds(
+    tuned_conf, tuned_iou, val_metrics = auto_config.tune_thresholds(
         val_dataloader, cfg, net, device, auto_yes=opt.yes
     )
     conf_threshold = tuned_conf if tuned_conf is not None else constants.CONF_THRESHOLD
     iou_threshold = tuned_iou if tuned_iou is not None else constants.IOU_THRESHOLD
+    auto_config.sync_constants_file(
+        constants.__file__,
+        {"CONF_THRESHOLD": conf_threshold, "IOU_THRESHOLD": iou_threshold},
+    )
 
     if not opt.data:
         # Persist the tuned thresholds into coco.data so test.py picks them up automatically.
@@ -296,3 +302,72 @@ if __name__ == "__main__":
         iou_threshold=iou_threshold,
     )
     print("X-AnyLabeling config written to %s" % xanylabeling_path)
+
+    # ---- Final evaluation on the held-out test set, for a clear picture of the trained model ----
+    test_list_path = resolve(constants.TEST_LIST_PATH)
+    test_metrics = None
+    num_test_images = 0
+    eval_dataloader_for_speed = val_dataloader
+    if os.path.isfile(test_list_path) and os.path.getsize(test_list_path) > 0:
+        test_dataset = utils.datasets.TensorDataset(
+            test_list_path, cfg["width"], cfg["height"], imgaug=False
+        )
+        num_test_images = len(test_dataset)
+        test_dataloader = torch.utils.data.DataLoader(
+            test_dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            collate_fn=utils.datasets.collate_fn,
+            num_workers=nw,
+            pin_memory=True,
+            drop_last=False,
+        )
+        print("\nEvaluating on the held-out test set (%d images)..." % num_test_images)
+        test_metrics = utils.utils.evaluation(
+            test_dataloader, cfg, net, device, conf_thres=conf_threshold, nms_thresh=iou_threshold
+        )
+        eval_dataloader_for_speed = test_dataloader
+    else:
+        print("\nNo test set found at %s -- skipping final test evaluation." % test_list_path)
+
+    # Rough inference speed: average forward-pass time per image over a handful of batches.
+    speed_ms = None
+    times = []
+    with torch.no_grad():
+        for imgs, _ in eval_dataloader_for_speed:
+            imgs = imgs.to(device).float() / 255.0
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            start = time.perf_counter()
+            net(imgs)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            times.append((time.perf_counter() - start) / imgs.shape[0])
+            if len(times) >= 10:
+                break
+    if times:
+        speed_ms = (sum(times) / len(times)) * 1000.0
+
+    print("\n" + "=" * 60)
+    print("FINAL MODEL REPORT")
+    print("=" * 60)
+    print(f"Model:              {cfg['model_name']}")
+    print(f"Classes ({cfg['classes']}):        {', '.join(class_names)}")
+    print(f"Input size:         {cfg['width']}x{cfg['height']}")
+    print(f"Parameters:         {num_params:,}")
+    print(f"Epochs trained:     {cfg['epochs']}")
+    print(f"Checkpoint used:    {final_ckpt}")
+    print(f"Thresholds:         conf={conf_threshold}  iou={iou_threshold}")
+    if speed_ms is not None:
+        print(f"Inference speed:    {speed_ms:.2f} ms/image ({device.type})")
+    if val_metrics is not None:
+        vp, vr, vap, vf1 = val_metrics
+        print(f"Validation set:     P={vp:.3f} R={vr:.3f} AP={vap:.3f} F1={vf1:.3f}")
+    if test_metrics is not None:
+        tp, tr, tap, tf1 = test_metrics
+        print(f"Test set ({num_test_images} imgs):  P={tp:.3f} R={tr:.3f} AP={tap:.3f} F1={tf1:.3f}")
+    else:
+        print("Test set:           not evaluated (no data/test found, or no detections)")
+    print(f"ONNX exported:      {onnx_path}")
+    print(f"X-AnyLabeling cfg:  {xanylabeling_path}")
+    print("=" * 60)

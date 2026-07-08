@@ -5,14 +5,23 @@ running `python train.py` are `data/data.yaml` and the train/valid/test
 folders themselves.
 
 Each recommended value is shown with its rationale and can be accepted with
-Enter/'y', or declined ('n') to type a value manually. EPOCHS has no
-recommendation -- it's always a direct manual entry. CONF_THRESHOLD /
-IOU_THRESHOLD aren't decided here at all: they're inference-time knobs tuned
-by `tune_thresholds()` after training finishes, by sweeping the validation set.
+Enter/'y', or declined ('n') to type a value manually. Left alone, a
+recommendation auto-accepts itself after a countdown (default 60s) so an
+unattended run never hangs. EPOCHS has no recommendation -- it's always a
+direct manual entry, with no countdown. CONF_THRESHOLD / IOU_THRESHOLD
+aren't decided in the wizard at all: they're inference-time knobs tuned by
+`tune_thresholds()` after training finishes, by sweeping the validation set.
+
+Every confirmed value (recommended or manually entered) is written back into
+constants.py via `sync_constants_file()`, so the file always reflects the
+configuration actually used for the last training run.
 """
 
 import os
 import random
+import re
+import select
+import sys
 from collections import Counter
 
 import cv2
@@ -22,6 +31,7 @@ import prepare_data
 import utils.utils
 
 STRIDE = 32
+CONFIRM_TIMEOUT = 60
 
 
 def round_to_multiple(value, multiple=STRIDE):
@@ -117,14 +127,45 @@ def _parse_int_list(s):
     return sorted(int(x.strip()) for x in s.split(",") if x.strip())
 
 
-def confirm(label, recommended, parse=str, auto_yes=False, reason=None):
+def input_with_timeout(prompt, timeout=CONFIRM_TIMEOUT):
+    """Show a live countdown and return the entered line, or None if `timeout`
+    seconds pass with no input (caller decides what None means).
+
+    Relies on the stdin tty staying in canonical (line-buffered) mode, so
+    select() only reports readiness once a full line + Enter is available --
+    that's what lets the per-second countdown tick accurately while the user
+    is mid-keystroke.
+    """
+    if not sys.stdin.isatty():
+        return input(prompt).strip()
+
+    remaining = timeout
+    while remaining > 0:
+        sys.stdout.write(f"\r{prompt} (auto-accept in {remaining:2d}s): ")
+        sys.stdout.flush()
+        ready, _, _ = select.select([sys.stdin], [], [], 1)
+        if ready:
+            line = sys.stdin.readline()
+            sys.stdout.write("\n")
+            return line.strip()
+        remaining -= 1
+    sys.stdout.write("\n")
+    return None
+
+
+def confirm(label, recommended, parse=str, auto_yes=False, reason=None, timeout=CONFIRM_TIMEOUT):
     suffix = f"  ({reason})" if reason else ""
     print(f"[auto_config] {label}: recommended = {recommended}{suffix}")
     if auto_yes:
         return recommended
-    resp = input("  Use recommended value? [Y/n]: ").strip().lower()
-    if resp in ("", "y", "yes"):
+
+    resp = input_with_timeout("  Use recommended value? [Y/n]", timeout=timeout)
+    if resp is None:
+        print(f"  No response in {timeout}s -- auto-accepting recommended value.")
         return recommended
+    if resp.lower() in ("", "y", "yes"):
+        return recommended
+
     while True:
         raw = input(f"  Enter {label} manually: ").strip()
         try:
@@ -239,10 +280,67 @@ def tune_thresholds(
 
     if best is None:
         print("[auto_config] No detections during sweep; keeping existing CONF/IOU thresholds.")
-        return None, None
+        return None, None, None
 
     _, rec_conf, rec_iou = best
     print(f"[auto_config] Best by F1: conf={rec_conf} iou={rec_iou}")
     conf = confirm("CONF_THRESHOLD", rec_conf, parse=_parse_float, auto_yes=auto_yes)
     iou = confirm("IOU_THRESHOLD", rec_iou, parse=_parse_float, auto_yes=auto_yes)
-    return conf, iou
+
+    # Re-evaluate at whatever was actually confirmed (recommended or manual)
+    # so the reported metrics always match the thresholds being exported.
+    final_metrics = utils.utils.evaluation(val_dataloader, cfg, net, device, conf_thres=conf, nms_thresh=iou)
+    return conf, iou, final_metrics
+
+
+_ASSIGN_RE = re.compile(r"^([A-Z_][A-Z0-9_]*)\s*=\s*(.*)$")
+
+
+def sync_constants_file(constants_path, updates):
+    """Rewrite NAME = value assignments in constants.py in place so the file
+    always documents the configuration actually used for the last run.
+
+    Preserves everything else verbatim, including each line's trailing inline
+    comment. Handles both `NAME = value  # comment` and the parenthesized
+    multi-line form a formatter may wrap a long line into.
+    """
+    if not updates:
+        return
+
+    with open(constants_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    out = []
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        match = _ASSIGN_RE.match(line)
+        name = match.group(1) if match else None
+        if name not in updates:
+            out.append(line)
+            i += 1
+            continue
+
+        rest = match.group(2)
+        paren_depth = rest.count("(") - rest.count(")")
+        block = [rest]
+        j = i + 1
+        while paren_depth > 0 and j < n:
+            block.append(lines[j])
+            paren_depth += lines[j].count("(") - lines[j].count(")")
+            j += 1
+
+        comment = None
+        for block_line in block:
+            if "#" in block_line:
+                comment = block_line.split("#", 1)[1].strip()
+                break
+
+        new_line = f"{name} = {updates[name]!r}"
+        if comment:
+            new_line += f"  # {comment}"
+        out.append(new_line + "\n")
+        i = j
+
+    with open(constants_path, "w", encoding="utf-8") as f:
+        f.writelines(out)
