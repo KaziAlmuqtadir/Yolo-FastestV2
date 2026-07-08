@@ -7,6 +7,7 @@ from torch import optim
 from torchsummary import summary
 from tqdm import tqdm
 
+import auto_config
 import constants
 import export_xanylabeling
 import model.detector
@@ -33,7 +34,12 @@ if __name__ == "__main__":
         default=None,
         help="Path to an existing *.data file. If omitted, one is generated "
         "automatically from data/data.yaml + data/{train,valid,test} and "
-        "the settings in constants.py.",
+        "the settings recommended by the configuration wizard.",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Auto-accept every recommended value without prompting (non-interactive runs).",
     )
     opt = parser.parse_args()
 
@@ -42,6 +48,9 @@ if __name__ == "__main__":
         class_names = None
         anchors_flat = cfg["anchors"]
     else:
+        overrides = auto_config.run_wizard(constants, auto_yes=opt.yes)
+        for key, value in overrides.items():
+            setattr(constants, key, value)
         result = prepare_data.prepare(constants)
         cfg = utils.utils.load_datafile(result.coco_data_path)
         class_names = result.classes
@@ -229,6 +238,16 @@ if __name__ == "__main__":
     final_ckpt = best_ckpt_path if os.path.isfile(best_ckpt_path) else last_ckpt_path
     print("Training done. Exporting %s for X-AnyLabeling..." % final_ckpt)
 
+    # Reload the checkpoint being exported (may differ from the in-memory
+    # last-epoch weights) so the threshold sweep matches what's actually exported.
+    net.load_state_dict(torch.load(final_ckpt, map_location=device))
+    net.eval()
+    tuned_conf, tuned_iou = auto_config.tune_thresholds(
+        val_dataloader, cfg, net, device, auto_yes=opt.yes
+    )
+    conf_threshold = tuned_conf if tuned_conf is not None else constants.CONF_THRESHOLD
+    iou_threshold = tuned_iou if tuned_iou is not None else constants.IOU_THRESHOLD
+
     onnx_path = resolve(constants.ONNX_OUTPUT_PATH)
     os.makedirs(os.path.dirname(onnx_path), exist_ok=True)
     pytorch2onnx.export_to_onnx(cfg, final_ckpt, onnx_path, device=torch.device("cpu"))
@@ -249,7 +268,7 @@ if __name__ == "__main__":
         anchors=anchors_flat,
         anchor_num=cfg["anchor_num"],
         model_path=onnx_path,
-        conf_threshold=constants.CONF_THRESHOLD,
-        iou_threshold=constants.IOU_THRESHOLD,
+        conf_threshold=conf_threshold,
+        iou_threshold=iou_threshold,
     )
     print("X-AnyLabeling config written to %s" % xanylabeling_path)
