@@ -12,6 +12,7 @@ import os
 
 import cv2
 import torch
+import torchvision
 
 import constants
 import model.detector
@@ -124,39 +125,95 @@ def predict_tile(loaded, tile_bgr, conf_thres=None, iou_thres=None):
     return detections
 
 
-def run_inference(loaded, image_bgr, overlap=102, conf_thres=None, iou_thres=None):
-    """Tile `image_bgr` (if larger than the model's input size), run detection
-    on every tile independently, and return a per-chunk + aggregate report.
+def _translate_to_global(chunks, scale=(1.0, 1.0)):
+    """Translate every chunk's local detections into original-image coordinates."""
+    sx, sy = scale
+    out = []
+    for chunk in chunks:
+        ox, oy = chunk["offset"]["x"], chunk["offset"]["y"]
+        for det in chunk["detections"]:
+            x1, y1, x2, y2 = det["box"]
+            out.append(
+                {
+                    **det,
+                    "box": [
+                        round((x1 + ox) * sx, 1),
+                        round((y1 + oy) * sy, 1),
+                        round((x2 + ox) * sx, 1),
+                        round((y2 + oy) * sy, 1),
+                    ],
+                }
+            )
+    return out
 
-    Adjacent tiles overlap (~20%% by default, matching how the training
-    patches were cut), so an object sitting in the overlap band between two
-    tiles can be counted in both -- the per-chunk counts are independent per
-    tile, not deduplicated across the whole image. That's intentional: the
-    deliverable is "average objects per tile-sized area", not a single
-    global count.
+
+def _deduplicate_across_tiles(global_detections, iou_thres):
+    """Per-class NMS across every tile's detections, now in shared image
+    coordinates, so an object sitting in the overlap band between two
+    adjacent tiles -- and therefore detected independently by both -- is
+    only counted once."""
+    if len(global_detections) <= 1:
+        return global_detections
+
+    max_wh = 4096.0
+    boxes = torch.tensor([d["box"] for d in global_detections], dtype=torch.float32)
+    scores = torch.tensor([d["confidence"] for d in global_detections], dtype=torch.float32)
+    classes = torch.tensor([d["class_id"] for d in global_detections], dtype=torch.float32)
+
+    offset_boxes = boxes + classes.unsqueeze(1) * max_wh
+    keep = torchvision.ops.nms(offset_boxes, scores, iou_thres).tolist()
+    return [global_detections[i] for i in keep]
+
+
+def run_inference(loaded, image_bgr, overlap=102, conf_thres=None, iou_thres=None, tile=True):
+    """Run detection on `image_bgr` and return a per-chunk + aggregate report.
+
+    tile=True (default): split the image into cfg-sized chunks (with ~20%%
+    overlap, matching how the training patches were cut) and score each
+    independently. An object sitting in the overlap band between two
+    adjacent tiles would otherwise be detected -- and counted -- twice, so
+    all tiles' detections are translated into shared image coordinates and
+    passed through a global per-class NMS pass before the totals below are
+    computed; class_totals/average_per_chunk therefore reflect unique
+    objects, not raw per-tile detection counts.
+
+    tile=False: skip chunking entirely and resize the whole upload down (or
+    up) to the model's input size for a single inference pass -- no
+    averaging, `num_chunks` is always 1. Use this when the upload is already
+    a single patch-sized image rather than a large scan.
     """
     cfg = loaded.cfg
     tile_w, tile_h = cfg["width"], cfg["height"]
+    orig_h, orig_w = image_bgr.shape[:2]
 
-    tiles, pad_bottom, pad_right = slice_image_array(
-        image_bgr, tile_width=tile_w, tile_height=tile_h, overlap=overlap
-    )
+    if tile:
+        tiles, pad_bottom, pad_right = slice_image_array(
+            image_bgr, tile_width=tile_w, tile_height=tile_h, overlap=overlap
+        )
+        padded = bool(pad_bottom or pad_right)
+        scale = (1.0, 1.0)
+    else:
+        resized = cv2.resize(image_bgr, (tile_w, tile_h), interpolation=cv2.INTER_LINEAR)
+        tiles = [(0, 0, resized)]
+        padded = False
+        scale = (orig_w / tile_w, orig_h / tile_h)
 
     chunks = []
-    class_totals = {name: 0 for name in loaded.class_names}
     for x, y, tile_bgr in tiles:
         detections = predict_tile(loaded, tile_bgr, conf_thres=conf_thres, iou_thres=iou_thres)
         counts = {name: 0 for name in loaded.class_names}
         for det in detections:
             counts[det["class_name"]] += 1
-            class_totals[det["class_name"]] += 1
-        chunks.append(
-            {
-                "offset": {"x": x, "y": y},
-                "counts": counts,
-                "detections": detections,
-            }
-        )
+        chunks.append({"offset": {"x": x, "y": y}, "counts": counts, "detections": detections})
+
+    iou_for_dedup = cfg["iou_threshold"] if iou_thres is None else iou_thres
+    global_detections = _translate_to_global(chunks, scale=scale)
+    if tile and len(chunks) > 1:
+        global_detections = _deduplicate_across_tiles(global_detections, iou_for_dedup)
+
+    class_totals = {name: 0 for name in loaded.class_names}
+    for det in global_detections:
+        class_totals[det["class_name"]] += 1
 
     num_chunks = len(chunks)
     average_per_chunk = {
@@ -166,9 +223,22 @@ def run_inference(loaded, image_bgr, overlap=102, conf_thres=None, iou_thres=Non
         name: round(avg / loaded.tile_area_sq_um, 6) for name, avg in average_per_chunk.items()
     }
 
+    if tile:
+        note = (
+            "Tiled mode: overlapping tiles are deduplicated via a global per-class "
+            "NMS pass, so class_totals/average_per_chunk reflect unique objects "
+            "across the whole image, not raw per-tile detection counts."
+        )
+    else:
+        note = (
+            "Whole-image mode: the upload was resized to the model's input size "
+            "and scored in a single pass -- no chunking, no averaging."
+        )
+
     return {
-        "image_size": {"width": int(image_bgr.shape[1]), "height": int(image_bgr.shape[0])},
-        "padded": bool(pad_bottom or pad_right),
+        "mode": "tiled" if tile else "whole_image",
+        "image_size": {"width": int(orig_w), "height": int(orig_h)},
+        "padded": padded,
         "tile_size": {"width": tile_w, "height": tile_h},
         "tile_area_sq_um": round(loaded.tile_area_sq_um, 2),
         "num_chunks": num_chunks,
@@ -179,12 +249,9 @@ def run_inference(loaded, image_bgr, overlap=102, conf_thres=None, iou_thres=Non
         "class_totals": class_totals,
         "average_per_chunk": average_per_chunk,
         "density_per_sq_um": density_per_sq_um,
-        "note": (
-            "Chunks overlap the same way the training patches did, so counts are "
-            "independent per chunk and not deduplicated across the whole image; "
-            "use average_per_chunk / density_per_sq_um as the per-area statistic."
-        ),
+        "note": note,
         "chunks": chunks,
+        "global_detections": global_detections,
     }
 
 
@@ -201,22 +268,9 @@ def draw_detections(image_bgr, detections, offset=(0, 0)):
 
 
 def visualize(image_bgr, report):
-    """Reconstruct an annotated image from a run_inference() report.
-
-    Detections are translated back into the original image's coordinate
-    space and drawn on a copy of the uploaded image (padded first if the
-    image was smaller than one tile, matching what run_inference saw).
-    """
-    height, width = report["image_size"]["height"], report["image_size"]["width"]
-    pad_h = max(0, report["tile_size"]["height"] - height)
-    pad_w = max(0, report["tile_size"]["width"] - width)
-
+    """Draw a run_inference() report's deduplicated global_detections onto a
+    copy of the original uploaded image (already in its coordinate space --
+    see _translate_to_global/_deduplicate_across_tiles in run_inference)."""
     canvas = image_bgr.copy()
-    if pad_h or pad_w:
-        canvas = cv2.copyMakeBorder(canvas, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT_101)
-
-    for chunk in report["chunks"]:
-        offset = (chunk["offset"]["x"], chunk["offset"]["y"])
-        draw_detections(canvas, chunk["detections"], offset=offset)
-
-    return canvas[:height, :width]
+    draw_detections(canvas, report["global_detections"], offset=(0, 0))
+    return canvas

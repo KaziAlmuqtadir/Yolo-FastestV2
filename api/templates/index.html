@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yolo-FastestV2 Object Density Inspector</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --border: #2a2e38;
+    --text: #e6e8eb;
+    --muted: #9aa1ac;
+    --accent: #4f8cff;
+    --accent-text: #ffffff;
+    --ok: #3ddc84;
+    --err: #ff6b6b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6f8;
+      --panel: #ffffff;
+      --border: #dde1e7;
+      --text: #16181d;
+      --muted: #5a6270;
+      --accent: #2563eb;
+      --accent-text: #ffffff;
+      --ok: #1a9e5c;
+      --err: #d1373f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); margin-top: 0; margin-bottom: 24px; font-size: 0.9rem; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .field { margin-bottom: 14px; }
+  label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; }
+  .checkbox-row label { margin: 0; color: var(--text); font-size: 0.95rem; }
+  input[type="file"],
+  input[type="number"] {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font-size: 0.9rem;
+  }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  button {
+    background: var(--accent);
+    color: var(--accent-text);
+    border: none;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #status { margin-top: 12px; font-size: 0.9rem; color: var(--muted); }
+  #status.error { color: var(--err); }
+  #results { display: none; }
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .stat-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .stat-card .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .stat-card .value { font-size: 1.3rem; font-weight: 600; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  #result-image {
+    max-width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    display: block;
+    margin-bottom: 16px;
+  }
+  .note { font-size: 0.85rem; color: var(--muted); margin-bottom: 16px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+  pre { overflow-x: auto; font-size: 0.8rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Object Density Inspector</h1>
+  <p class="sub">Upload a microscopy image, run the trained Yolo-FastestV2 detector, and see counts / density.</p>
+
+  <form id="analyze-form" class="panel">
+    <div class="field">
+      <label for="image-input">Image</label>
+      <input type="file" id="image-input" accept="image/*" required>
+    </div>
+
+    <div class="field checkbox-row">
+      <input type="checkbox" id="tile-checkbox" checked>
+      <label for="tile-checkbox">Split into 512&times;512 chunks and average density (uncheck to score the upload as a single image)</label>
+    </div>
+
+    <div class="field grid-3">
+      <div>
+        <label for="conf-input">Conf threshold (blank = model default)</label>
+        <input type="number" id="conf-input" step="0.01" min="0" max="1" placeholder="e.g. 0.5">
+      </div>
+      <div>
+        <label for="iou-input">IOU threshold (blank = model default)</label>
+        <input type="number" id="iou-input" step="0.01" min="0" max="1" placeholder="e.g. 0.35">
+      </div>
+      <div>
+        <label for="overlap-input">Tile overlap (px)</label>
+        <input type="number" id="overlap-input" value="102" min="0">
+      </div>
+    </div>
+
+    <button type="submit" id="submit-btn">Analyze</button>
+    <div id="status"></div>
+  </form>
+
+  <div id="results" class="panel">
+    <img id="result-image" alt="Annotated result">
+
+    <div class="stat-grid" id="stat-cards"></div>
+
+    <table id="class-table">
+      <thead>
+        <tr><th>Class</th><th>Total (unique)</th><th>Avg / chunk</th><th>Density (per sq &micro;m)</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <p class="note" id="result-note"></p>
+
+    <details>
+      <summary>Raw JSON response</summary>
+      <pre id="result-json"></pre>
+    </details>
+  </div>
+</div>
+
+<script>
+const form = document.getElementById('analyze-form');
+const statusEl = document.getElementById('status');
+const results = document.getElementById('results');
+const submitBtn = document.getElementById('submit-btn');
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+
+  const fileInput = document.getElementById('image-input');
+  if (!fileInput.files.length) return;
+
+  const tile = document.getElementById('tile-checkbox').checked;
+  const conf = document.getElementById('conf-input').value;
+  const iou = document.getElementById('iou-input').value;
+  const overlap = document.getElementById('overlap-input').value;
+
+  const formData = new FormData();
+  formData.append('image', fileInput.files[0]);
+  formData.append('tile', tile);
+  formData.append('visualize', 'true');
+  if (conf) formData.append('conf', conf);
+  if (iou) formData.append('iou', iou);
+  if (overlap) formData.append('overlap', overlap);
+
+  submitBtn.disabled = true;
+  statusEl.textContent = 'Running inference...';
+  statusEl.classList.remove('error');
+  results.style.display = 'none';
+
+  try {
+    const res = await fetch('/predict', { method: 'POST', body: formData });
+    const report = await res.json();
+    if (!res.ok) throw new Error(report.error || 'Request failed');
+
+    renderResults(report);
+    statusEl.textContent = '';
+  } catch (err) {
+    statusEl.textContent = 'Error: ' + err.message;
+    statusEl.classList.add('error');
+  } finally {
+    submitBtn.disabled = false;
+  }
+});
+
+function renderResults(report) {
+  document.getElementById('result-image').src =
+    'data:image/png;base64,' + report.visualization_png_base64;
+
+  const cards = [
+    ['Mode', report.mode],
+    ['Chunks', report.num_chunks],
+    ['Image size', `${report.image_size.width}×${report.image_size.height}`],
+    ['Conf / IOU used', `${report.thresholds.conf} / ${report.thresholds.iou}`],
+  ];
+  document.getElementById('stat-cards').innerHTML = cards.map(([label, value]) => `
+    <div class="stat-card">
+      <div class="label">${label}</div>
+      <div class="value">${value}</div>
+    </div>
+  `).join('');
+
+  const tbody = document.querySelector('#class-table tbody');
+  tbody.innerHTML = Object.keys(report.class_totals).map((name) => `
+    <tr>
+      <td>${name}</td>
+      <td>${report.class_totals[name]}</td>
+      <td>${report.average_per_chunk[name]}</td>
+      <td>${report.density_per_sq_um[name]}</td>
+    </tr>
+  `).join('');
+
+  document.getElementById('result-note').textContent = report.note;
+
+  const jsonForDisplay = { ...report };
+  delete jsonForDisplay.visualization_png_base64;
+  document.getElementById('result-json').textContent = JSON.stringify(jsonForDisplay, null, 2);
+
+  results.style.display = 'block';
+}
+</script>
+</body>
+</html>
