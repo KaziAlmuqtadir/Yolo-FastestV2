@@ -12,10 +12,8 @@ import utils.utils
 if __name__ == "__main__":
     ROOT = os.path.dirname(os.path.abspath(__file__))
     DEFAULT_DATA = os.path.join(ROOT, "data", "coco.data")
-    PRETRAINED_WEIGHTS = os.path.join(
-        ROOT, "modelzoo", "coco2017-0.241078ap-model.pth"
-    )
-    DEFAULT_IMAGE = os.path.join(ROOT, "img", "000139.jpg")
+    PRETRAINED_WEIGHTS = os.path.join(ROOT, "modelzoo", "coco2017-0.241078ap-model.pth")
+    DEFAULT_IMAGE = os.path.join(ROOT, "img", "FPR-4260007_patch_c1_r4_x384_y1491.png")
 
     def resolve_path(path, default_path):
         if path and os.path.isabs(path):
@@ -105,10 +103,14 @@ if __name__ == "__main__":
     time = (end - start) * 1000.0
     print("forward time:%fms" % time)
 
-    # Post-process the feature maps
+    # Post-process the feature maps. Prefer the thresholds tuned by train.py's
+    # post-training sweep (stored in coco.data); fall back to constants.py
+    # for older *.data files that predate that sweep.
+    conf_thres = cfg["conf_threshold"] if cfg["conf_threshold"] is not None else constants.CONF_THRESHOLD
+    iou_thres = cfg["iou_threshold"] if cfg["iou_threshold"] is not None else constants.IOU_THRESHOLD
     output = utils.utils.handel_preds(preds, cfg, device)
     output_boxes = utils.utils.non_max_suppression(
-        output, conf_thres=0.3, iou_thres=0.4
+        output, conf_thres=conf_thres, iou_thres=iou_thres
     )
 
     # Load the label names

@@ -84,6 +84,8 @@ def write_coco_data(
     train_list_path,
     val_list_path,
     names_path,
+    conf_threshold,
+    iou_threshold,
 ):
     anchors_str = ", ".join(f"{v:.2f}" for v in anchors)
     steps_str = ",".join(str(s) for s in steps)
@@ -105,6 +107,8 @@ def write_coco_data(
         f"height={height}\n"
         f"anchor_num={anchor_num}\n"
         f"anchors={anchors_str}\n"
+        f"conf_threshold={conf_threshold}\n"
+        f"iou_threshold={iou_threshold}\n"
         "\n"
         "[data-configure]\n"
         f"train={train_list_path}\n"
@@ -192,6 +196,8 @@ def prepare(constants):
         train_list_path=train_list_path,
         val_list_path=valid_list_path,
         names_path=names_path,
+        conf_threshold=constants.CONF_THRESHOLD,
+        iou_threshold=constants.IOU_THRESHOLD,
     )
     print(f"[prepare_data] wrote {coco_data_path}")
 

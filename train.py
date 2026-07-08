@@ -248,6 +248,30 @@ if __name__ == "__main__":
     conf_threshold = tuned_conf if tuned_conf is not None else constants.CONF_THRESHOLD
     iou_threshold = tuned_iou if tuned_iou is not None else constants.IOU_THRESHOLD
 
+    if not opt.data:
+        # Persist the tuned thresholds into coco.data so test.py picks them up automatically.
+        prepare_data.write_coco_data(
+            result.coco_data_path,
+            model_name=cfg["model_name"],
+            epochs=cfg["epochs"],
+            steps=cfg["steps"],
+            batch_size=cfg["batch_size"],
+            subdivisions=cfg["subdivisions"],
+            learning_rate=cfg["learning_rate"],
+            pre_weights=cfg["pre_weights"],
+            classes=cfg["classes"],
+            width=cfg["width"],
+            height=cfg["height"],
+            anchor_num=cfg["anchor_num"],
+            anchors=cfg["anchors"],
+            train_list_path=cfg["train"],
+            val_list_path=cfg["val"],
+            names_path=cfg["names"],
+            conf_threshold=conf_threshold,
+            iou_threshold=iou_threshold,
+        )
+        print("Updated %s with tuned CONF_THRESHOLD/IOU_THRESHOLD" % result.coco_data_path)
+
     onnx_path = resolve(constants.ONNX_OUTPUT_PATH)
     os.makedirs(os.path.dirname(onnx_path), exist_ok=True)
     pytorch2onnx.export_to_onnx(cfg, final_ckpt, onnx_path, device=torch.device("cpu"))

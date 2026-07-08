@@ -27,6 +27,8 @@ def load_datafile(data_path):
         "val": None,
         "train": None,
         "names": None,
+        "conf_threshold": None,
+        "iou_threshold": None,
     }
 
     assert os.path.exists(data_path), "Please provide a valid .data file path"
@@ -43,7 +45,7 @@ def load_datafile(data_path):
         "anchor_num",
         "subdivisions",
     ]
-    float_type_key = ["learning_rate"]
+    float_type_key = ["learning_rate", "conf_threshold", "iou_threshold"]
 
     # Load the configuration file
     with open(data_path, "r") as f:
