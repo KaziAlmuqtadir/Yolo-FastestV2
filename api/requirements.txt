@@ -1,0 +1,20 @@
+# Dependencies for running api/app.py (inference only -- not training/export).
+# Install with: pip install -r api/requirements.txt
+#
+# torchsummary and tqdm aren't called by the API at runtime, but they ARE
+# required installs: model/backbone/shufflenetv2.py does `from torchsummary
+# import summary` and utils/utils.py does `from tqdm import tqdm` at module
+# level, so importing api.inference pulls them in transitively even though
+# neither is invoked outside training code.
+#
+# Left out on purpose (training/export-only, not imported by anything the
+# API touches): onnx, PyYAML.
+
+Flask
+torch
+torchvision
+opencv-python
+numpy
+Pillow
+torchsummary
+tqdm

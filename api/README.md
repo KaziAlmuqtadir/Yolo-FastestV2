@@ -63,14 +63,14 @@ replace them:
    Flask `request.files` / `request.form` parsing glue — reimplement
    against `request.FILES` / `request.POST` in Django, same field names
    (`image`, `tile`, `conf`, `iou`, `overlap`, `visualize`).
-6. Dependencies (`requirements.txt` at repo root): `torch`, `torchvision`,
-   `opencv-python`, `numpy`, `Pillow`. Drop `Flask` if Django replaces it;
-   `onnx`/`torchsummary`/`tqdm`/`PyYAML` are training/export-only, not
-   needed by the API.
+6. Dependencies: see `api/requirements.txt` (a trimmed-down subset of the
+   repo-root `requirements.txt` — API-only, no training/export libraries).
+   Drop `Flask` from it if Django replaces it as the web layer.
 
 ## Running it standalone (Flask, as-is)
 
 ```
+pip install -r api/requirements.txt   # API-only deps, not the full repo requirements.txt
 python api/app.py
 ```
 
