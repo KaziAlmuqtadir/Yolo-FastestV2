@@ -2,21 +2,21 @@
 model_name=yolo_fastestv2
 
 [train-configure]
-epochs=300
-steps=180,255
+epochs=10
+steps=6,8
 batch_size=16
 subdivisions=1
 learning_rate=0.002
 
 [model-configure]
 pre_weights=None
-classes=2
+classes=16
 width=512
 height=512
 anchor_num=3
 anchors=11.18, 19.76, 16.82, 26.84, 18.29, 10.16, 18.71, 20.21, 23.79, 15.77, 27.07, 23.05
-conf_threshold=0.4
-iou_threshold=0.35
+conf_threshold=0.08
+iou_threshold=0.9
 
 [data-configure]
 train=/Users/credosense/Documents/workStation/Abir_work/Softwares/X-AnyLabeling/Yolo-FastestV2/data/train.txt
